@@ -4,6 +4,9 @@
  * This code extracts handwritten text from PDF files using Mistral's Pixtral model.
  * Designed to be used in an n8n workflow triggered by incoming emails with PDF attachments.
  *
+ * ✅ NO EXTERNAL DEPENDENCIES REQUIRED - Works in n8n's sandboxed environment
+ * ✅ Uses Mistral's native PDF processing (no conversion needed)
+ *
  * Requirements:
  * - Mistral API key (set in n8n credentials or environment variable)
  * - PDF file as input (from email attachment)
@@ -13,53 +16,11 @@
  * - Markdown formatted text
  */
 
-const pdf = require('pdf-parse');
-const { createCanvas, loadImage } = require('canvas');
-const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
-
 /**
- * Convert PDF to base64 images (one per page)
+ * Send PDF directly to Mistral Pixtral for OCR
+ * Mistral's Pixtral model can process PDFs natively without conversion
  */
-async function pdfToImages(pdfBuffer) {
-  const images = [];
-
-  // Load PDF
-  const loadingTask = pdfjsLib.getDocument({ data: pdfBuffer });
-  const pdfDocument = await loadingTask.promise;
-
-  // Process each page
-  for (let pageNum = 1; pageNum <= pdfDocument.numPages; pageNum++) {
-    const page = await pdfDocument.getPage(pageNum);
-    const viewport = page.getViewport({ scale: 2.0 }); // Higher scale for better OCR
-
-    // Create canvas
-    const canvas = createCanvas(viewport.width, viewport.height);
-    const context = canvas.getContext('2d');
-
-    // Render PDF page to canvas
-    await page.render({
-      canvasContext: context,
-      viewport: viewport
-    }).promise;
-
-    // Convert canvas to base64
-    const imageBase64 = canvas.toDataURL('image/png').split(',')[1];
-
-    images.push({
-      page: pageNum,
-      base64: imageBase64,
-      width: viewport.width,
-      height: viewport.height
-    });
-  }
-
-  return images;
-}
-
-/**
- * Send image to Mistral Pixtral for OCR
- */
-async function extractTextFromImage(imageBase64, mistralApiKey, pageNumber) {
+async function extractTextFromPDF(pdfBase64, mistralApiKey) {
   const response = await fetch('https://api.mistral.ai/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -67,30 +28,33 @@ async function extractTextFromImage(imageBase64, mistralApiKey, pageNumber) {
       'Authorization': `Bearer ${mistralApiKey}`
     },
     body: JSON.stringify({
-      model: 'pixtral-12b-2409', // Mistral's vision model
+      model: 'pixtral-12b-2409', // Mistral's vision model with PDF support
       messages: [
         {
           role: 'user',
           content: [
             {
               type: 'text',
-              text: 'Extract all handwritten text from this image. Return only the extracted text, preserving line breaks and structure. If there is no text, return "No text found".'
+              text: 'Extract all handwritten text from this PDF document. Preserve the structure and formatting as much as possible. If there are multiple pages, clearly separate them. Return only the extracted text. If there is no text, return "No text found".'
             },
             {
-              type: 'image_url',
-              image_url: `data:image/png;base64,${imageBase64}`
+              type: 'document',
+              document: {
+                data: pdfBase64,
+                type: 'application/pdf'
+              }
             }
           ]
         }
       ],
       temperature: 0.0, // Deterministic output for OCR
-      max_tokens: 4096
+      max_tokens: 16000 // Increased for multi-page PDFs
     })
   });
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Mistral API error (page ${pageNumber}): ${response.status} - ${errorText}`);
+    throw new Error(`Mistral API error: ${response.status} - ${errorText}`);
   }
 
   const data = await response.json();
@@ -98,49 +62,13 @@ async function extractTextFromImage(imageBase64, mistralApiKey, pageNumber) {
 }
 
 /**
- * Main function - extract handwriting from PDF
- */
-async function extractHandwritingFromPDF(pdfBuffer, mistralApiKey) {
-  // Convert PDF to images
-  console.log('Converting PDF to images...');
-  const images = await pdfToImages(pdfBuffer);
-  console.log(`Converted ${images.length} page(s) to images`);
-
-  // Extract text from each page
-  const results = [];
-  for (const image of images) {
-    console.log(`Processing page ${image.page}...`);
-    const extractedText = await extractTextFromImage(
-      image.base64,
-      mistralApiKey,
-      image.page
-    );
-
-    results.push({
-      page: image.page,
-      text: extractedText,
-      dimensions: {
-        width: image.width,
-        height: image.height
-      }
-    });
-  }
-
-  return results;
-}
-
-/**
  * Format results as markdown
  */
-function formatAsMarkdown(results) {
+function formatAsMarkdown(extractedText) {
   let markdown = '# Extracted Handwritten Text\n\n';
-
-  for (const result of results) {
-    markdown += `## Page ${result.page}\n\n`;
-    markdown += result.text + '\n\n';
-    markdown += '---\n\n';
-  }
-
+  markdown += extractedText + '\n\n';
+  markdown += '---\n\n';
+  markdown += `*Extracted at: ${new Date().toISOString()}*\n`;
   return markdown;
 }
 
@@ -170,31 +98,39 @@ for (const item of items) {
   try {
     // Get PDF buffer from email attachment
     // Adjust the path based on your n8n workflow structure
-    const pdfBuffer = item.binary?.data?.data ||
-                     item.binary?.attachment?.data ||
-                     Buffer.from(item.json.pdfBase64, 'base64');
+    let pdfBuffer = item.binary?.data?.data ||
+                    item.binary?.attachment?.data ||
+                    item.binary?.pdf?.data;
 
-    if (!pdfBuffer) {
+    // If buffer is not found, try to get base64 string from JSON
+    let pdfBase64;
+    if (pdfBuffer) {
+      // Convert buffer to base64
+      pdfBase64 = pdfBuffer.toString('base64');
+    } else if (item.json?.pdfBase64) {
+      // Already in base64 format
+      pdfBase64 = item.json.pdfBase64;
+    } else {
       throw new Error('No PDF data found in input. Check your email attachment configuration.');
     }
 
-    // Extract handwriting
-    const results = await extractHandwritingFromPDF(pdfBuffer, mistralApiKey);
+    console.log('Sending PDF to Mistral Pixtral for OCR...');
+
+    // Extract handwriting directly from PDF
+    const extractedText = await extractTextFromPDF(pdfBase64, mistralApiKey);
+
+    console.log('OCR completed successfully');
 
     // Format as markdown
-    const markdown = formatAsMarkdown(results);
-
-    // Combine all text
-    const allText = results.map(r => r.text).join('\n\n');
+    const markdown = formatAsMarkdown(extractedText);
 
     // Return both JSON and markdown
     outputItems.push({
       json: {
         success: true,
-        totalPages: results.length,
-        extractedText: allText,
-        pages: results,
-        timestamp: new Date().toISOString()
+        extractedText: extractedText,
+        timestamp: new Date().toISOString(),
+        model: 'pixtral-12b-2409'
       },
       binary: {
         markdown: {
@@ -206,6 +142,8 @@ for (const item of items) {
     });
 
   } catch (error) {
+    console.error('OCR Error:', error.message);
+
     // Return error information
     outputItems.push({
       json: {
