@@ -1,0 +1,19 @@
+# Python dependencies for n8n Mistral OCR
+# Install with: pip install -r requirements.txt
+
+# PDF to image conversion
+pdf2image==1.16.3
+
+# HTTP requests for Mistral API
+requests==2.31.0
+
+# Image processing
+Pillow==10.1.0
+
+# Optional: PDF parsing (alternative approach)
+PyPDF2==3.0.1
+
+# Note: You also need poppler-utils installed on your system
+# Ubuntu/Debian: sudo apt-get install poppler-utils
+# macOS: brew install poppler
+# Windows: Download from https://github.com/oschwartz10612/poppler-windows/releases

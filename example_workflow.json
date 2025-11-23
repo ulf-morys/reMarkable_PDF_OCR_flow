@@ -1,0 +1,122 @@
+{
+  "name": "PDF Handwriting OCR with Mistral",
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "email-trigger",
+      "name": "Email Trigger",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "language": "python",
+        "pythonCode": "# Copy code from n8n_mistral_ocr.py here\n# Make sure to set MISTRAL_API_KEY in environment variables\n\nimport os\nimport base64\nimport json\nimport requests\nfrom io import BytesIO\nfrom datetime import datetime\nfrom pdf2image import convert_from_bytes\nfrom PIL import Image\n\n# Get API key\napi_key = os.environ.get('MISTRAL_API_KEY')\nif not api_key:\n    raise Exception('MISTRAL_API_KEY not set')\n\n# Functions\ndef pdf_to_images(pdf_bytes):\n    return convert_from_bytes(pdf_bytes, dpi=300)\n\ndef image_to_base64(image):\n    buffered = BytesIO()\n    image.save(buffered, format='PNG')\n    return base64.b64encode(buffered.getvalue()).decode('utf-8')\n\ndef extract_text(image_base64, page_num):\n    response = requests.post(\n        'https://api.mistral.ai/v1/chat/completions',\n        headers={\n            'Content-Type': 'application/json',\n            'Authorization': f'Bearer {api_key}'\n        },\n        json={\n            'model': 'pixtral-12b-2409',\n            'messages': [{\n                'role': 'user',\n                'content': [\n                    {'type': 'text', 'text': 'Extract all handwritten text from this image. Preserve structure and line breaks. Return only the text.'},\n                    {'type': 'image_url', 'image_url': f'data:image/png;base64,{image_base64}'}\n                ]\n            }],\n            'temperature': 0.0,\n            'max_tokens': 4096\n        }\n    )\n    if not response.ok:\n        raise Exception(f'API error: {response.text}')\n    return response.json()['choices'][0]['message']['content'].strip()\n\n# Process\nitems = _input.all()\noutput = []\n\nfor item in items:\n    try:\n        pdf_data = item.binary.data.data if hasattr(item.binary, 'data') else item.binary.attachment.data\n        pdf_bytes = base64.b64decode(pdf_data) if isinstance(pdf_data, str) else pdf_data\n        \n        images = pdf_to_images(pdf_bytes)\n        results = []\n        \n        for idx, img in enumerate(images):\n            img_b64 = image_to_base64(img)\n            text = extract_text(img_b64, idx + 1)\n            results.append({'page': idx + 1, 'text': text})\n        \n        all_text = '\\n\\n'.join([r['text'] for r in results])\n        markdown = f'# Extracted Text\\n\\n{all_text}'\n        \n        output.append({\n            'json': {\n                'success': True,\n                'totalPages': len(results),\n                'extractedText': all_text,\n                'markdown': markdown,\n                'pages': results,\n                'timestamp': datetime.utcnow().isoformat()\n            }\n        })\n    except Exception as e:\n        output.append({'json': {'success': False, 'error': str(e)}})\n\nreturn output"
+      },
+      "id": "python-code",
+      "name": "Mistral OCR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.success }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if-success",
+      "name": "Check Success",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "url": "https://your-service.com/api/endpoint",
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ JSON.stringify($json) }}"
+      },
+      "id": "send-to-service",
+      "name": "Send to Service",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [850, 200]
+    },
+    {
+      "parameters": {
+        "operation": "sendMessage",
+        "text": "❌ OCR Failed:\n{{ $json.error }}"
+      },
+      "id": "error-notification",
+      "name": "Error Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [850, 400]
+    }
+  ],
+  "connections": {
+    "Email Trigger": {
+      "main": [
+        [
+          {
+            "node": "Mistral OCR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mistral OCR": {
+      "main": [
+        [
+          {
+            "node": "Check Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Success": {
+      "main": [
+        [
+          {
+            "node": "Send to Service",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2025-11-23T00:00:00.000Z",
+  "versionId": "1"
+}

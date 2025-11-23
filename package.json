@@ -1,0 +1,35 @@
+{
+  "name": "remarkable-pdf-ocr-flow",
+  "version": "1.0.0",
+  "description": "Extract handwriting from PDF files using Mistral Pixtral in n8n workflows",
+  "main": "n8n_mistral_pdf_ocr.js",
+  "scripts": {
+    "test": "echo \"No tests yet\" && exit 0"
+  },
+  "keywords": [
+    "n8n",
+    "mistral",
+    "ocr",
+    "pdf",
+    "handwriting",
+    "pixtral",
+    "remarkable",
+    "document-processing"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^3.11.174",
+    "canvas": "^2.11.2",
+    "pdf-parse": "^1.1.1"
+  },
+  "devDependencies": {},
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ulf-morys/reMarkable_PDF_OCR_flow"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
